@@ -1140,9 +1140,31 @@ class hon extends eqLogic {
                 'soft_warn'                => 'softWarn'
             ];
 
+            // Machine à l'arrêt (aucun cycle) : elle publie quand même le programme affiché sur son écran
+            // (programme, température, essorage, durées). On affiche 0 tant qu'aucun cycle ne tourne.
+            $stateCmd = $eqLogic->getCmd(null, 'machine_state');
+            $state    = $data['status']['value'] ?? (is_object($stateCmd) ? $stateCmd->execCmd() : '');
+            $running  = ($state === '' || in_array($state, ['En cours', 'Pause', 'Programmé']));
+            $idleValues = [
+                'prCode'                 => '0',
+                'prCodeTranslated'       => '',
+                'temp'                   => 0,
+                'spinSpeed'              => 0,
+                'remainingTimeMM'        => 0,
+                'remainingMainWashTime'  => 0,
+                'estimated_end_time'     => '',
+                'currentWaterUsed'       => 0,
+                'currentElectricityUsed' => 0,
+                'actualWeight'           => 0,
+                'dryLevel'               => 0,
+                'dryLevelTranslated'     => '',
+                'dryTimeMM'              => 0,
+            ];
+
             foreach ($data as $pythonKey => $valueData) {
                 if (!isset($keyMapping[$pythonKey])) continue;
                 $cmdLogicalId = $keyMapping[$pythonKey];
+                if (!$running && isset($idleValues[$cmdLogicalId])) continue;   // forcé à 0 plus bas
                 $cmd          = $eqLogic->getCmd(null, $cmdLogicalId);
                 if (!is_object($cmd)) continue;
 
@@ -1174,57 +1196,12 @@ class hon extends eqLogic {
                 }
             }
 
-            // Machine à l'arrêt : elle publie la durée du programme affiché sur son écran
-            // (temps restant, lavage principal) sans qu'aucun cycle ne tourne → on affiche 0
-            $stateCmd = $eqLogic->getCmd(null, 'machine_state');
-            $state    = $data['status']['value'] ?? (is_object($stateCmd) ? $stateCmd->execCmd() : '');
-            if ($state !== '' && !in_array($state, ['En cours', 'Pause', 'Programmé'])) {
-                foreach (['remainingTimeMM' => 0, 'remainingMainWashTime' => 0, 'estimated_end_time' => ''] as $id => $idle) {
+            if (!$running) {
+                foreach ($idleValues as $id => $idle) {
                     $c = $eqLogic->getCmd(null, $id);
                     if (is_object($c) && $c->execCmd() != $idle) {
                         $c->event($idle);
                         $hasUpdates = true;
-                    }
-                }
-            }
-
-            // Reset quand machine "Prêt"
-            if (isset($data['status']) && $data['status']['value'] === 'Prêt') {
-                $applianceType     = $eqLogic->getConfiguration('applianceType', 'WM');
-                $applianceTypeCode = self::getApplianceTypeCode($applianceType);
-
-                $commonToReset = [
-                    'remainingTimeMM'  => 0,
-                    'prCode'           => '0',
-                    'prCodeTranslated' => ''
-                ];
-                // Température et essorage gardent la valeur de la machine (programme affiché) :
-                // le push ne les renvoie que s'ils changent, une remise à 0 resterait bloquée
-                $wmToReset = [
-                    'currentWaterUsed'       => 0.0,
-                    'currentElectricityUsed' => 0.0,
-                    'actualWeight'           => 0
-                ];
-                $tdToReset = [
-                    'dryLevel'             => 0,
-                    'dryLevelTranslated'   => ''
-                ];
-
-                $toReset = $commonToReset;
-                switch ($applianceTypeCode) {
-                    case 'WM': $toReset = array_merge($toReset, $wmToReset); break;
-                    case 'TD': $toReset = array_merge($toReset, $tdToReset); break;
-                    case 'WD': $toReset = array_merge($toReset, $wmToReset, $tdToReset); break;
-                }
-
-                foreach ($toReset as $cmdLogicalId => $resetValue) {
-                    $cmd = $eqLogic->getCmd(null, $cmdLogicalId);
-                    if (is_object($cmd)) {
-                        $currentValue = $cmd->execCmd();
-                        if ($currentValue != $resetValue) {
-                            $cmd->event($resetValue);
-                            $hasUpdates = true;
-                        }
                     }
                 }
             }
